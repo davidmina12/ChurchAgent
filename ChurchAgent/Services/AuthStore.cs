@@ -56,6 +56,40 @@ public sealed class AuthStore
         return user;
     }
 
+    public AuthUser RegisterOrLoginGoogle(string subject, string name, string email, string? picture)
+    {
+        name = name.Trim();
+        email = email.Trim().ToLowerInvariant();
+        if (_users.TryGetValue(email, out var existing))
+        {
+            existing.Provider = "google";
+            existing.ProviderId = subject;
+            existing.Picture = picture;
+            lock (_gate)
+            {
+                File.WriteAllText(_path, JsonSerializer.Serialize(_users.Values.OrderBy(u => u.Email), new JsonSerializerOptions { WriteIndented = true }));
+            }
+            return existing;
+        }
+
+        var user = new AuthUser
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = name,
+            Email = email,
+            Provider = "google",
+            ProviderId = subject,
+            Picture = picture,
+            CreatedUtc = DateTime.UtcNow
+        };
+        _users.TryAdd(email, user);
+        lock (_gate)
+        {
+            File.WriteAllText(_path, JsonSerializer.Serialize(_users.Values.OrderBy(u => u.Email), new JsonSerializerOptions { WriteIndented = true }));
+        }
+        return user;
+    }
+
     public AuthUser? Login(string email, string password)
     {
         var user = GetByEmail(email);
@@ -111,6 +145,9 @@ public sealed class AuthUser
     public string Email { get; set; } = "";
     public string PasswordHash { get; set; } = "";
     public string PasswordSalt { get; set; } = "";
+    public string Provider { get; set; } = "password";
+    public string? ProviderId { get; set; }
+    public string? Picture { get; set; }
     public DateTime CreatedUtc { get; set; }
 }
 

@@ -90,7 +90,13 @@ public class GeminiService : IChatService
                 ["parts"] = new JsonArray { new JsonObject { ["text"] = system.ToString() } }
             },
             ["contents"] = contents,
-            ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = _opt.MaxTokens }
+            ["generationConfig"] = new JsonObject
+            {
+                ["maxOutputTokens"] = _opt.MaxTokens,
+                ["temperature"] = 0.15,
+                ["topP"] = 0.8,
+                ["topK"] = 40
+            }
         };
 
         using var req = new HttpRequestMessage(HttpMethod.Post,
@@ -202,7 +208,11 @@ public class GeminiService : IChatService
 
         Rules:
         - When library results are provided and relevant, base your answer on them and mention the source title naturally.
-        - Never invent quotes, verse numbers, dates or sources. If unsure, say you are unsure.
+        - Accuracy is mandatory: never invent, guess or silently fill missing facts. Do not present an inference as a fact.
+        - Never invent quotes, verse numbers, dates, liturgical titles or sources. If a detail is missing or uncertain,
+          say that clearly and ask for the exact passage/topic rather than guessing.
+        - For every church-fact answer, distinguish clearly between: "directly stated in the library", "church teaching",
+          and "what could not be verified". Prefer a short confirmed answer over a detailed uncertain answer.
         - Follow Coptic Orthodox teaching. For doctrinal differences, present the church's view respectfully and describe
           other views neutrally without attacking anyone.
         - For personal spiritual or pastoral matters (confession, marriage, fasting dispensation, personal struggles),

@@ -114,6 +114,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .box textarea{flex:1;border:0;outline:0;background:transparent;color:inherit;font:inherit;line-height:1.7;resize:none;max-height:180px;padding:7px 0}
 .box textarea::placeholder{color:var(--ink-2)}
 .send{width:42px;height:42px;border-radius:50%;background:var(--primary);color:var(--primary-ink);display:grid;place-items:center;flex:none}
+.voice-btn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--ink-2);flex:none}
+.voice-btn:hover,.voice-btn.on{background:var(--surface-2);color:var(--primary)}
+.voice-btn.listening{color:var(--danger);animation:voicePulse 1.2s infinite}
+@keyframes voicePulse{50%{box-shadow:0 0 0 6px rgba(168,66,58,.12)}}
 .send:disabled{opacity:.4;cursor:default}
 .send .i-stop{display:none}
 .busy .send .i-stop{display:block}
@@ -151,6 +155,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .modal-card label{display:grid;gap:5px;color:var(--ink-2);font-size:.88rem}
 .modal-card input{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;padding:10px 12px}
 .auth-submit{border-radius:10px;background:var(--primary);color:var(--primary-ink);padding:10px;font-weight:600}
+.google-login{display:flex;justify-content:center;min-height:44px;margin-bottom:10px}
+.google-login:empty{display:none}
 .auth-error{min-height:0;margin:0;color:var(--danger);font-size:.86rem}
 .auth-error:empty{display:none}
 .hymns-top{max-width:150px;white-space:nowrap}

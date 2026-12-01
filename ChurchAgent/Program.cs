@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<AnthropicOptions>(builder.Configuration.GetSection("Anthropic"));
 builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection("Gemini"));
 builder.Services.Configure<KnowledgeOptions>(builder.Configuration.GetSection("Knowledge"));
+builder.Services.Configure<GoogleOptions>(builder.Configuration.GetSection("Google"));
 
 builder.Services.AddSingleton<KnowledgeStore>();
 builder.Services.AddSingleton<CrawlerService>();
@@ -36,6 +37,12 @@ else
         c.BaseAddress = new Uri("https://generativelanguage.googleapis.com/");
         c.Timeout = TimeSpan.FromMinutes(5);
     });
+
+builder.Services.AddHttpClient("google-auth", c =>
+{
+    c.BaseAddress = new Uri("https://oauth2.googleapis.com/");
+    c.Timeout = TimeSpan.FromSeconds(15);
+});
 
 builder.Services.AddHttpClient("crawler", c =>
 {
@@ -76,7 +83,7 @@ app.Use(async (ctx, next) =>
     ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
     ctx.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     ctx.Response.Headers.ContentSecurityPolicy =
-        "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'; frame-src https://tasbeha.org; base-uri 'self'; form-action 'self'";
+        "default-src 'self'; img-src 'self' data: https: accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; connect-src 'self' https://accounts.google.com; frame-src https://tasbeha.org https://accounts.google.com; base-uri 'self'; form-action 'self'";
     await next();
 });
 
@@ -90,6 +97,7 @@ var crawler = app.Services.GetRequiredService<CrawlerService>();
 var authStore = app.Services.GetRequiredService<AuthStore>();
 var authSessions = app.Services.GetRequiredService<AuthSessionStore>();
 var chatStore = app.Services.GetRequiredService<ChatStore>();
+var googleOptions = app.Services.GetRequiredService<IOptions<GoogleOptions>>().Value;
 
 const string authCookie = "ca.auth";
 
@@ -115,6 +123,39 @@ void SetAuthCookie(HttpContext c, AuthUser user)
 
 bool IsAdmin(HttpContext c) =>
     !string.IsNullOrWhiteSpace(kopt.AdminKey) && c.Request.Headers["X-Admin-Key"] == kopt.AdminKey;
+
+// ---------- تسجيل الدخول بحساب Google ----------
+app.MapGet("/api/auth/google-config", () => Results.Ok(new
+{
+    clientId = googleOptions.ClientId
+}));
+
+app.MapPost("/api/auth/google", async (HttpContext c, GoogleAuthRequest req, IHttpClientFactory factory) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Credential) || string.IsNullOrWhiteSpace(googleOptions.ClientId))
+        return Results.BadRequest(new { error = "google_not_configured" });
+
+    var http = factory.CreateClient("google-auth");
+    using var response = await http.GetAsync($"tokeninfo?id_token={Uri.EscapeDataString(req.Credential)}");
+    if (!response.IsSuccessStatusCode)
+        return Results.Unauthorized();
+
+    var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync());
+    var audience = node?["aud"]?.GetValue<string>();
+    var subject = node?["sub"]?.GetValue<string>();
+    var email = node?["email"]?.GetValue<string>();
+    var name = node?["name"]?.GetValue<string>() ?? email;
+    var picture = node?["picture"]?.GetValue<string>();
+    var emailVerified = node?["email_verified"]?.GetValue<string>() == "true";
+
+    if (audience != googleOptions.ClientId || string.IsNullOrWhiteSpace(subject) ||
+        string.IsNullOrWhiteSpace(email) || !emailVerified)
+        return Results.Unauthorized();
+
+    var user = authStore.RegisterOrLoginGoogle(subject, name ?? "Google User", email, picture);
+    SetAuthCookie(c, user);
+    return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email, user.Picture } });
+}).RequireRateLimiting("auth");
 
 // ---------- المحادثات المرتبطه بالحساب ----------
 app.MapGet("/api/chats", (HttpContext c) =>
@@ -157,7 +198,7 @@ app.MapGet("/api/auth/session", (HttpContext c) =>
     var user = CurrentUser(c);
     return user is null
         ? Results.Ok(new { authenticated = false })
-        : Results.Ok(new { authenticated = true, user = new { user.Name, user.Email } });
+        : Results.Ok(new { authenticated = true, user = new { user.Name, user.Email, user.Picture, user.Provider } });
 });
 
 app.MapPost("/api/auth/register", (HttpContext c, AuthRequest req) =>

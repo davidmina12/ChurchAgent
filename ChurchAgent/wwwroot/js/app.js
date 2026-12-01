@@ -40,6 +40,10 @@ const T = {
     weakPassword: 'كلمة المرور يجب ألا تقل عن 8 أحرف.',
     emailExists: 'هذا البريد مسجل بالفعل.',
     loginFailed: 'البريد أو كلمة المرور غير صحيحة.',
+    voiceInput: 'التحدث بالميكروفون',
+    voiceOutput: 'قراءة الردود صوتيًا',
+    voiceListening: 'جارٍ الاستماع…',
+    voiceUnsupported: 'الإدخال الصوتي غير مدعوم في هذا المتصفح.',
     suggestions: [
       'ما هو معنى الصوم الكبير وكيف تتدرج أسابيعه؟',
       'من هو القديس مارمرقس وماذا فعل في مصر؟',
@@ -85,6 +89,10 @@ const T = {
     weakPassword: 'Password must be at least 8 characters.',
     emailExists: 'This email is already registered.',
     loginFailed: 'Email or password is incorrect.',
+    voiceInput: 'Speak with the microphone',
+    voiceOutput: 'Read replies aloud',
+    voiceListening: 'Listening…',
+    voiceUnsupported: 'Voice input is not supported in this browser.',
     suggestions: [
       'What is the meaning of the Great Lent and how are its weeks arranged?',
       'Who was St. Mark and what did he do in Egypt?',
@@ -104,6 +112,7 @@ let chats = readJson('ca.chats', []);
 let cur = null;
 let busy = false, ctrl = null, pinned = true, libInfo = null;
 let authMode = 'login', currentUser = null;
+let recognition = null, speaking = false, autoSpeak = localStorage.getItem('ca.autoSpeak') === '1';
 
 function readJson(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
 async function persist() {
@@ -331,6 +340,68 @@ async function send(text) {
   cur.updated = Date.now();
   chats = [cur, ...chats.filter(c => c.id !== cur.id)];
   persist(); renderDrawer(); setBusy(false); ctrl = null; stick(); loadLib();
+  if (acc && autoSpeak) speakText(acc);
+}
+
+/* ============ الإدخال الصوتي والرد المنطوق ============ */
+function speakText(text) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const clean = text.replace(/[*_`#\[\]()]/g, '').replace(/https?:\/\/\S+/g, '').slice(0, 4000);
+  const utterance = new SpeechSynthesisUtterance(clean);
+  utterance.lang = lang === 'ar' ? 'ar-EG' : 'en-US';
+  utterance.rate = .95;
+  utterance.onend = () => { speaking = false; $('#speakerBtn')?.classList.remove('on'); };
+  speaking = true;
+  $('#speakerBtn')?.classList.add('on');
+  speechSynthesis.speak(utterance);
+}
+
+function startVoiceInput() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    $('#authError').textContent = t('voiceUnsupported');
+    openAuth();
+    return;
+  }
+  if (recognition) { recognition.stop(); recognition = null; return; }
+
+  recognition = new Recognition();
+  recognition.lang = lang === 'ar' ? 'ar-EG' : 'en-US';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  $('#micBtn').classList.add('listening');
+  $('#micBtn').title = t('voiceListening');
+
+  recognition.onresult = event => {
+    let finalText = '', interimText = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const chunk = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalText += chunk;
+      else interimText += chunk;
+    }
+    input.value = finalText || interimText;
+    autosize();
+  };
+  recognition.onend = () => {
+    recognition = null;
+    $('#micBtn').classList.remove('listening');
+    $('#micBtn').title = t('voiceInput');
+    const spoken = input.value.trim();
+    if (spoken) send(spoken);
+  };
+  recognition.onerror = () => {
+    recognition = null;
+    $('#micBtn').classList.remove('listening');
+  };
+  recognition.start();
+}
+
+function toggleSpeechOutput() {
+  autoSpeak = !autoSpeak;
+  localStorage.setItem('ca.autoSpeak', autoSpeak ? '1' : '0');
+  $('#speakerBtn').classList.toggle('on', autoSpeak);
+  if (!autoSpeak && 'speechSynthesis' in window) speechSynthesis.cancel();
 }
 
 /* ============ الإدخال ============ */
@@ -406,6 +477,9 @@ $('#authBtn').onclick = async () => {
 };
 $('#authClose').onclick = closeAuth;
 $('#authModal').addEventListener('click', e => { if (e.target === $('#authModal')) closeAuth(); });
+$('#micBtn').onclick = startVoiceInput;
+$('#speakerBtn').onclick = toggleSpeechOutput;
+$('#speakerBtn').classList.toggle('on', autoSpeak);
 $('#loginTab').onclick = () => setAuthMode('login');
 $('#registerTab').onclick = () => setAuthMode('register');
 
@@ -435,6 +509,36 @@ $('#authForm').onsubmit = async e => {
   closeAuth();
   $('#authPassword').value = '';
 };
+
+async function loadGoogleAuth() {
+  try {
+    const configRes = await fetch('/api/auth/google-config');
+    const config = await configRes.json();
+    if (!config.clientId || !window.google?.accounts?.id) return;
+    window.google.accounts.id.initialize({
+      client_id: config.clientId,
+      callback: async response => {
+        const res = await fetch('/api/auth/google', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: response.credential })
+        });
+        if (!res.ok) {
+          $('#authError').textContent = t('loginFailed');
+          return;
+        }
+        const data = await res.json();
+        currentUser = data.user;
+        updateAuthButton();
+        closeAuth();
+        loadSession();
+      }
+    });
+    window.google.accounts.id.renderButton($('#googleLogin'), {
+      theme: root.dataset.theme === 'dark' ? 'filled_black' : 'outline',
+      size: 'large', text: 'signin_with', width: 300, locale: lang
+    });
+  } catch {}
+}
 
 async function loadSession() {
   try {
@@ -467,6 +571,7 @@ applyLang();
 showChat();
 loadLib();
 loadSession();
+loadGoogleAuth();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));

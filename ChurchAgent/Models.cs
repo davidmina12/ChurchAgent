@@ -61,3 +61,10 @@ public class GeminiOptions
     public string Model { get; set; } = "gemini-3.8-flash";
     public int MaxTokens { get; set; } = 8192;
 }
+
+public class GoogleOptions
+{
+    public string ClientId { get; set; } = "";
+}
+
+public sealed record GoogleAuthRequest(string? Credential);
