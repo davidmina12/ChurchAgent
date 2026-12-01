@@ -42,7 +42,9 @@ public class GeminiService : IChatService
 
         // 2) البحث في المكتبة
         var hits = _store.Search(query, _kopt.TopK);
-        var useful = hits.Count > 0 && hits[0].Score >= _kopt.MinScore;
+        var useful = hits.Count > 0 &&
+                     hits[0].Score >= _kopt.MinScore &&
+                     HasEvidenceOverlap(lastUser, hits);
 
         var system = new StringBuilder(BuildSystem(lang));
         if (useful)
@@ -58,7 +60,7 @@ public class GeminiService : IChatService
         }
         else
         {
-            system.AppendLine("\n\nNo relevant library results were found for this question. If it is a church question, say that briefly and answer from general knowledge.");
+            system.AppendLine("\n\nNo sufficiently relevant library results were found for this question. If it is a church, Bible, saint, liturgy or doctrinal question, do not guess and say that the precise detail could not be verified in the available library; ask the user to provide a passage, source or a narrower question. For clearly unrelated general questions, answer normally.");
         }
 
         // 3) المحادثة (Gemini بيستخدم user / model، ودمج الرسائل المتتالية لنفس الدور)
@@ -161,6 +163,24 @@ public class GeminiService : IChatService
                 type = "sources",
                 sources = hits.GroupBy(h => h.Url).Select(g => new { title = g.First().Title, url = g.Key }).ToList()
             });
+    }
+
+    private static bool HasEvidenceOverlap(string question, IReadOnlyList<SearchHit> hits)
+    {
+        var queryTerms = TextUtil.Tokenize(question)
+            .Where(t => t.Length >= 3)
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        if (queryTerms.Count == 0) return false;
+
+        var evidenceTerms = hits.Take(3)
+            .SelectMany(h => TextUtil.Tokenize(h.Title + " " + h.Text))
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var overlap = queryTerms.Count(t => evidenceTerms.Contains(t));
+        var required = queryTerms.Count <= 2 ? 1 : 2;
+        return overlap >= required;
     }
 
     private async Task<string?> ExtractKeywordsAsync(string question, CancellationToken ct)
