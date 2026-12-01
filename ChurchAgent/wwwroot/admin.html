@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>إدارة المكتبة</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="admin" style="height:auto">
+  <h1>إدارة المكتبة</h1>
+
+  <label for="key">مفتاح الإدارة (AdminKey من appsettings.json)</label>
+  <input id="key" type="password" autocomplete="off">
+
+  <label for="url">رابط موقع أو صفحة للإضافة (اتركه فاضي لتجميع المواقع المضبوطة في الإعدادات)</label>
+  <input id="url" type="url" dir="ltr" placeholder="https://st-takla.org/...">
+
+  <label for="max">أقصى عدد صفحات</label>
+  <input id="max" type="number" value="200" min="1" max="5000" dir="ltr">
+
+  <div class="row">
+    <button id="go" class="btn" type="button">ابدأ التجميع</button>
+    <button id="stop" class="btn alt" type="button">إيقاف</button>
+    <a class="btn alt" href="/" style="text-decoration:none">رجوع للشات</a>
+  </div>
+
+  <pre id="out">…</pre>
+</div>
+<script>
+  const $ = s => document.querySelector(s);
+  $('#key').value = sessionStorage.getItem('ca.admin') || '';
+  const hdr = () => ({ 'Content-Type': 'application/json', 'X-Admin-Key': $('#key').value });
+
+  async function call(path, body) {
+    sessionStorage.setItem('ca.admin', $('#key').value);
+    const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: hdr(), body: body === undefined ? undefined : JSON.stringify(body) });
+    return r;
+  }
+  $('#go').onclick = async () => {
+    const url = $('#url').value.trim();
+    const r = await call('/api/admin/crawl', { url: url || null, maxPages: +$('#max').value || null });
+    if (r.status === 401) $('#out').textContent = 'مفتاح الإدارة غير صحيح.';
+    else if (r.status === 409) $('#out').textContent = 'التجميع شغال بالفعل.';
+    else if (r.status === 400) $('#out').textContent = 'الرابط غير صحيح.';
+    else poll();
+  };
+  $('#stop').onclick = async () => { await call('/api/admin/stop', {}); poll(); };
+
+  async function poll() {
+    const r = await call('/api/admin/status');
+    if (!r.ok) { $('#out').textContent = r.status === 401 ? 'أدخل مفتاح الإدارة.' : 'تعذّر قراءة الحالة.'; return; }
+    const d = await r.json(), s = d.status;
+    $('#out').textContent =
+      (s.running ? 'جارٍ التجميع…\n' : 'متوقف.\n') +
+      (s.site ? `الموقع: ${s.site}\n` : '') +
+      `صفحات اتضافت في هذه الدورة: ${s.pages}\n` +
+      `في الانتظار: ${s.queued}\n` +
+      (s.current ? `الآن: ${s.current}\n` : '') +
+      (s.error ? `خطأ: ${s.error}\n` : '') +
+      `\nإجمالي المكتبة: ${d.pages} صفحة / ${d.chunks} مقطع`;
+    if (s.running) setTimeout(poll, 2000);
+  }
+  if ($('#key').value) poll();
+</script>
+</body>
+</html>
