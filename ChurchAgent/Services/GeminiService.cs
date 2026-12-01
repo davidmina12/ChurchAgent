@@ -178,9 +178,18 @@ public class GeminiService : IChatService
             .Distinct(StringComparer.Ordinal)
             .ToHashSet(StringComparer.Ordinal);
 
-        var overlap = queryTerms.Count(t => evidenceTerms.Contains(t));
-        var required = queryTerms.Count <= 2 ? 1 : 2;
-        return overlap >= required;
+        var distinctive = queryTerms
+            .Where(t => t.Length >= 5)
+            .Where(t => t is not ("كنيسه" or "قبطي" or "ارثوذكس" or "الكنيسه" or "سر" or "صلاه" or "طقس" or "قديس"))
+            .ToList();
+
+        if (distinctive.Count == 0)
+        {
+            var overlap = queryTerms.Count(t => evidenceTerms.Contains(t));
+            return overlap >= 2;
+        }
+
+        return distinctive.Any(t => evidenceTerms.Contains(t));
     }
 
     private async Task<string?> ExtractKeywordsAsync(string question, CancellationToken ct)
