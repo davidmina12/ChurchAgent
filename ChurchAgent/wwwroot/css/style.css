@@ -136,6 +136,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .hymns-head{max-width:1200px;margin:0 auto 10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .hymns-head h1{font-family:var(--serif);font-size:1.8rem;margin:0}
 .hymns-head p{margin:2px 0 0;color:var(--ink-2);font-size:.9rem}
+.hymns-actions{display:flex;align-items:center;gap:8px}
+.hymns-actions a{text-decoration:none;border:1px solid var(--line);padding:6px 10px}
 .hymns-view iframe{display:block;width:min(1200px,100%);height:calc(100dvh - 180px);margin:0 auto;border:1px solid var(--line);border-radius:14px;background:#fff}
 .modal[hidden]{display:none}
 .modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:rgba(8,16,20,.55)}

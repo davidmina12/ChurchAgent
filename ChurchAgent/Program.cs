@@ -20,6 +20,7 @@ builder.Services.AddSingleton<KnowledgeStore>();
 builder.Services.AddSingleton<CrawlerService>();
 builder.Services.AddSingleton<AuthStore>();
 builder.Services.AddSingleton<AuthSessionStore>();
+builder.Services.AddSingleton<ChatStore>();
 
 // المزوّد: Gemini (مجاني) أو Claude (مدفوع) من إعداد Provider
 var provider = builder.Configuration["Provider"] ?? "Gemini";
@@ -57,9 +58,27 @@ builder.Services.AddRateLimiter(o =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
+    o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
 var app = builder.Build();
+
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+    ctx.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    ctx.Response.Headers.ContentSecurityPolicy =
+        "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'; frame-src https://tasbeha.org; base-uri 'self'; form-action 'self'";
+    await next();
+});
 
 app.UseRateLimiter();
 app.UseDefaultFiles();
@@ -70,6 +89,7 @@ var store = app.Services.GetRequiredService<KnowledgeStore>();
 var crawler = app.Services.GetRequiredService<CrawlerService>();
 var authStore = app.Services.GetRequiredService<AuthStore>();
 var authSessions = app.Services.GetRequiredService<AuthSessionStore>();
+var chatStore = app.Services.GetRequiredService<ChatStore>();
 
 const string authCookie = "ca.auth";
 
@@ -96,6 +116,41 @@ void SetAuthCookie(HttpContext c, AuthUser user)
 bool IsAdmin(HttpContext c) =>
     !string.IsNullOrWhiteSpace(kopt.AdminKey) && c.Request.Headers["X-Admin-Key"] == kopt.AdminKey;
 
+// ---------- المحادثات المرتبطه بالحساب ----------
+app.MapGet("/api/chats", (HttpContext c) =>
+{
+    var user = CurrentUser(c);
+    return user is null ? Results.Unauthorized() : Results.Ok(chatStore.Get(user.Id));
+});
+
+app.MapPut("/api/chats", (HttpContext c, List<SavedChat> chats) =>
+{
+    var user = CurrentUser(c);
+    if (user is null) return Results.Unauthorized();
+
+    foreach (var chat in chats)
+    {
+        if (string.IsNullOrWhiteSpace(chat.Id) || chat.Messages.Count > 500)
+            return Results.BadRequest(new { error = "invalid_chat" });
+        foreach (var message in chat.Messages)
+        {
+            if (message.Role is not ("user" or "assistant") || message.Content.Length > 8000)
+                return Results.BadRequest(new { error = "invalid_message" });
+        }
+    }
+
+    chatStore.Save(user.Id, chats);
+    return Results.Ok();
+}).RequireRateLimiting("chat");
+
+app.MapDelete("/api/chats", (HttpContext c) =>
+{
+    var user = CurrentUser(c);
+    if (user is null) return Results.Unauthorized();
+    chatStore.Delete(user.Id);
+    return Results.Ok();
+});
+
 // ---------- الحسابات ----------
 app.MapGet("/api/auth/session", (HttpContext c) =>
 {
@@ -119,7 +174,7 @@ app.MapPost("/api/auth/register", (HttpContext c, AuthRequest req) =>
 
     SetAuthCookie(c, user);
     return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email } });
-});
+}).RequireRateLimiting("auth");
 
 app.MapPost("/api/auth/login", (HttpContext c, AuthRequest req) =>
 {
@@ -132,7 +187,7 @@ app.MapPost("/api/auth/login", (HttpContext c, AuthRequest req) =>
 
     SetAuthCookie(c, user);
     return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email } });
-});
+}).RequireRateLimiting("auth");
 
 app.MapPost("/api/auth/logout", (HttpContext c) =>
 {
@@ -184,9 +239,19 @@ app.MapPost("/api/chat", async (HttpContext ctx, ChatRequest req, IChatService c
     catch (OperationCanceledException) { }
     catch (Exception ex)
     {
-        try { await Emit(new { type = "error", code = "generic", message = ex.Message }); } catch { }
+        try { await Emit(new { type = "error", code = "generic", message = "An unexpected server error occurred." }); } catch { }
     }
 }).RequireRateLimiting("chat");
+
+// ---------- الصحة والحالة ----------
+app.MapGet("/api/health", () => Results.Ok(new
+{
+    status = "ok",
+    pages = store.PageCount,
+    chunks = store.ChunkCount,
+    crawling = crawler.Status.Running,
+    time = DateTime.UtcNow
+}));
 
 // ---------- حالة المكتبة ----------
 app.MapGet("/api/status", () => Results.Json(new

@@ -30,6 +30,7 @@ const T = {
     hymnsLibrary: 'مكتبة الألحان',
     hymnsDesc: 'تصفح وأستمع إلى الألحان من مكتبة Tasbeha داخل الويب.',
     backChat: 'العودة للشات',
+    openExternal: 'فتح في تبويب جديد',
     login: 'تسجيل الدخول',
     register: 'إنشاء حساب',
     logout: 'تسجيل الخروج',
@@ -74,6 +75,7 @@ const T = {
     hymnsLibrary: 'Hymns Library',
     hymnsDesc: 'Browse and listen to hymns from Tasbeha within this web app.',
     backChat: 'Back to chat',
+    openExternal: 'Open in a new tab',
     login: 'Sign in',
     register: 'Create account',
     logout: 'Sign out',
@@ -104,7 +106,17 @@ let busy = false, ctrl = null, pinned = true, libInfo = null;
 let authMode = 'login', currentUser = null;
 
 function readJson(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
-function persist() { try { localStorage.setItem('ca.chats', JSON.stringify(chats.slice(0, 60))); } catch {} }
+async function persist() {
+  try { localStorage.setItem('ca.chats', JSON.stringify(chats.slice(0, 60))); } catch {}
+  if (!currentUser) return;
+  try {
+    await fetch('/api/chats', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(chats.slice(0, 60))
+    });
+  } catch {}
+}
 const t = k => T[lang][k];
 
 /* ============ Markdown خفيف وآمن ============ */
@@ -431,6 +443,22 @@ async function loadSession() {
     currentUser = data.authenticated ? data.user : null;
   } catch { currentUser = null; }
   updateAuthButton();
+
+  if (currentUser) {
+    try {
+      const res = await fetch('/api/chats');
+      if (res.ok) {
+        const serverChats = await res.json();
+        if (Array.isArray(serverChats) && serverChats.length) {
+          chats = serverChats;
+          persist();
+          renderDrawer();
+        } else if (chats.length) {
+          persist();
+        }
+      }
+    } catch {}
+  }
 }
 
 /* ============ تشغيل ============ */
@@ -439,3 +467,7 @@ applyLang();
 showChat();
 loadLib();
 loadSession();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

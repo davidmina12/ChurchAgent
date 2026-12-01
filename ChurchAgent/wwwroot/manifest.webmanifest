@@ -1,0 +1,12 @@
+{
+  "name": "مرشد الكنيسة",
+  "short_name": "مرشد الكنيسة",
+  "description": "مرشد كنسي ومكتبة ألحان",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#EDF1F2",
+  "theme_color": "#2C5B68",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": []
+}

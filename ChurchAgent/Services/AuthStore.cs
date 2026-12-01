@@ -30,7 +30,9 @@ public sealed class AuthStore
     {
         name = name.Trim();
         email = email.Trim().ToLowerInvariant();
-        if (name.Length < 2 || email.Length > 254 || password.Length < 8)
+        if (name.Length < 2 || name.Length > 100 || email.Length > 254 || password.Length < 8)
+            return null;
+        if (!email.Contains('@') || email.StartsWith('@') || email.EndsWith('@') || email.Contains("..") || email.Count(c => c == '@') != 1)
             return null;
 
         var salt = RandomNumberGenerator.GetBytes(16);
