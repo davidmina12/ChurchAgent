@@ -237,7 +237,7 @@ app.MapPost("/api/chat", async (HttpContext ctx, ChatRequest req, IChatService c
         await Emit(new { type = "done" });
     }
     catch (OperationCanceledException) { }
-    catch (Exception ex)
+    catch (Exception)
     {
         try { await Emit(new { type = "error", code = "generic", message = "An unexpected server error occurred." }); } catch { }
     }
