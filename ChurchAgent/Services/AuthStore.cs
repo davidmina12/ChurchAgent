@@ -10,9 +10,11 @@ public sealed class AuthStore
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, AuthUser> _users;
 
-    public AuthStore(IHostEnvironment environment)
+    public AuthStore(IHostEnvironment environment, IConfiguration configuration)
     {
-        var dataDir = Path.Combine(environment.ContentRootPath, "App_Data");
+        var dataDir = configuration["DataDirectory"];
+        if (string.IsNullOrWhiteSpace(dataDir))
+            dataDir = Path.Combine(environment.ContentRootPath, "App_Data");
         Directory.CreateDirectory(dataDir);
         _path = Path.Combine(dataDir, "users.json");
         _users = new ConcurrentDictionary<string, AuthUser>(Load().ToDictionary(u => u.Email, u => u, StringComparer.OrdinalIgnoreCase));
