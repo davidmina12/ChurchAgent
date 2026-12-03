@@ -5,7 +5,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>church-agent-7f3a21</UserSecretsId>
+    <UserSecretsId>66aee125-11a7-4362-b860-59742fb522bc</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

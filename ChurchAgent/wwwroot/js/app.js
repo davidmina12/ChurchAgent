@@ -3,12 +3,16 @@
 /* ============ النصوص (عربي / English) ============ */
 const T = {
   ar: {
-    appName: 'مرشد الكنيسة',
+    appName: 'الراعي',
+    tagline: 'رفيقك الكنسي',
+    menu: 'القائمة',
+    navHome: 'الرئيسية', navChat: 'اسأل الراعي', navBible: 'الكتاب المقدس', navAgpeya: 'الأجبية',
+    navSaints: 'سير القديسين', navPraise: 'مدائح القديسين', navHymns: 'الألحان', navLibrary: 'مكتبة الكنيسة', navChurch: 'كنيستنا',
     newChat: 'محادثة جديدة',
     history: 'المحادثات',
     theme: 'الوضع الليلي / النهاري',
     welcomeTitle: 'سلام ونعمة',
-    welcomeText: 'اسأل عن الإيمان أو الكتاب المقدس أو الطقوس أو سير القديسين، وهبحث لك في مكتبة الكنيسة.',
+    welcomeText: 'اسأل الراعي عن الإيمان أو الكتاب المقدس أو الطقوس أو سير القديسين، وسأبحث لك في مكتبة الكنيسة.',
     placeholder: 'اكتب سؤالك هنا…',
     note: 'قد يخطئ المساعد. للأمور الروحية الشخصية استشر أب اعترافك.',
     searching: 'أبحث في المكتبة',
@@ -27,19 +31,6 @@ const T = {
     err_overloaded: 'الخدمة مشغولة حالياً. جرّب بعد لحظات.',
     err_network: 'تعذّر الاتصال بالخادم. تأكد إن المشروع شغال.',
     err_generic: 'حصلت مشكلة غير متوقعة. حاول مرة تانية.',
-    hymnsLibrary: 'مكتبة الألحان',
-    hymnsDesc: 'تصفح وأستمع إلى الألحان من مكتبة Tasbeha داخل الويب.',
-    backChat: 'العودة للشات',
-    openExternal: 'فتح في تبويب جديد',
-    login: 'تسجيل الدخول',
-    register: 'إنشاء حساب',
-    logout: 'تسجيل الخروج',
-    name: 'الاسم',
-    email: 'البريد الإلكتروني',
-    password: 'كلمة المرور',
-    weakPassword: 'كلمة المرور يجب ألا تقل عن 8 أحرف.',
-    emailExists: 'هذا البريد مسجل بالفعل.',
-    loginFailed: 'البريد أو كلمة المرور غير صحيحة.',
     voiceInput: 'التحدث بالميكروفون',
     voiceOutput: 'قراءة الردود صوتيًا',
     voiceListening: 'جارٍ الاستماع…',
@@ -52,12 +43,16 @@ const T = {
     ]
   },
   en: {
-    appName: 'Church Guide',
+    appName: 'Al-Raai',
+    tagline: 'Your church companion',
+    menu: 'Menu',
+    navHome: 'Home', navChat: 'Ask the Shepherd', navBible: 'Holy Bible', navAgpeya: 'Agpeya',
+    navSaints: 'Lives of Saints', navPraise: 'Saints\' Praises', navHymns: 'Hymns', navLibrary: 'Church Library', navChurch: 'Our Church',
     newChat: 'New chat',
     history: 'Chats',
     theme: 'Light / dark mode',
     welcomeTitle: 'Peace and grace',
-    welcomeText: 'Ask about the faith, the Bible, the liturgy or the lives of the saints. I will search the church library for you.',
+    welcomeText: 'Ask Al-Raai about the faith, the Bible, the liturgy or the lives of the saints. I will search the church library for you.',
     placeholder: 'Type your question…',
     note: 'The assistant can make mistakes. For personal spiritual matters, speak with your father of confession.',
     searching: 'Searching the library',
@@ -76,19 +71,6 @@ const T = {
     err_overloaded: 'The service is busy. Try again in a moment.',
     err_network: 'Could not reach the server. Make sure the project is running.',
     err_generic: 'Something went wrong. Please try again.',
-    hymnsLibrary: 'Hymns Library',
-    hymnsDesc: 'Browse and listen to hymns from Tasbeha within this web app.',
-    backChat: 'Back to chat',
-    openExternal: 'Open in a new tab',
-    login: 'Sign in',
-    register: 'Create account',
-    logout: 'Sign out',
-    name: 'Name',
-    email: 'Email',
-    password: 'Password',
-    weakPassword: 'Password must be at least 8 characters.',
-    emailExists: 'This email is already registered.',
-    loginFailed: 'Email or password is incorrect.',
     voiceInput: 'Speak with the microphone',
     voiceOutput: 'Read replies aloud',
     voiceListening: 'Listening…',
@@ -111,20 +93,11 @@ let lang = localStorage.getItem('ca.lang') || 'ar';
 let chats = readJson('ca.chats', []);
 let cur = null;
 let busy = false, ctrl = null, pinned = true, libInfo = null;
-let authMode = 'login', currentUser = null;
 let recognition = null, speaking = false, autoSpeak = localStorage.getItem('ca.autoSpeak') === '1';
 
 function readJson(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
-async function persist() {
+function persist() {
   try { localStorage.setItem('ca.chats', JSON.stringify(chats.slice(0, 60))); } catch {}
-  if (!currentUser) return;
-  try {
-    await fetch('/api/chats', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(chats.slice(0, 60))
-    });
-  } catch {}
 }
 const t = k => T[lang][k];
 
@@ -135,7 +108,7 @@ function md(src) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1');
 
   let html = '', list = null, para = [];
   const flushP = () => { if (para.length) { html += '<p>' + para.map(inline).join('<br>') + '</p>'; para = []; } };
@@ -174,8 +147,8 @@ function applyLang() {
   document.querySelectorAll('[data-i18n-ph]').forEach(e => { e.placeholder = t(e.dataset.i18nPh); });
   document.querySelectorAll('[data-i18n-title]').forEach(e => { e.title = t(e.dataset.i18nTitle); e.setAttribute('aria-label', t(e.dataset.i18nTitle)); });
   $('#langBtn').textContent = lang === 'ar' ? 'EN' : 'عربي';
-  updateAuthButton();
   renderSuggestions(); renderDrawer(); renderLib();
+  if (window.Shell) window.Shell.onLang();
 }
 function toggleLang() { lang = lang === 'ar' ? 'en' : 'ar'; localStorage.setItem('ca.lang', lang); applyLang(); }
 
@@ -232,12 +205,11 @@ function setBusy(v) {
 
 function renderSources(el, sources) {
   el.innerHTML = '';
-  if (!sources || !sources.length) return;
-  const l = document.createElement('span'); l.className = 'label'; l.textContent = t('sources'); el.appendChild(l);
-  sources.slice(0, 6).forEach(s => {
-    if (!/^https?:\/\//i.test(s.url)) return;
-    const a = document.createElement('a'); a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    a.textContent = s.title || s.url; a.title = s.url; el.appendChild(a);
+  const titles = (sources || []).slice(0, 6).map(source => source.title).filter(Boolean);
+  if (!titles.length) return;
+  const label = document.createElement('span'); label.className = 'label'; label.textContent = t('sources'); el.appendChild(label);
+  titles.forEach(title => {
+    const item = document.createElement('span'); item.className = 'source-item'; item.textContent = title; el.appendChild(item);
   });
 }
 
@@ -269,8 +241,9 @@ function showChat() {
   if (cur) cur.messages.forEach(m => addMsg(m.role === 'user' ? 'user' : 'bot', m.content, m.sources, false));
   pinned = true; stick(); renderDrawer();
 }
-function newChat() { if (busy) return; cur = null; showChat(); input.focus(); }
-function openChat(id) { if (busy) return; cur = chats.find(c => c.id === id) || null; showChat(); }
+function newChat() { if (busy) return; cur = null; if (window.Shell) window.Shell.go('chat'); showChat(); input.focus(); }
+function openChat(id) { if (busy) return; cur = chats.find(c => c.id === id) || null; if (window.Shell) window.Shell.go('chat'); showChat(); }
+window.askAI = text => { if (window.Shell) window.Shell.go('chat'); send(text); };
 
 /* ============ الإرسال والـ Streaming ============ */
 async function send(text) {
@@ -360,8 +333,7 @@ function speakText(text) {
 function startVoiceInput() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) {
-    $('#authError').textContent = t('voiceUnsupported');
-    openAuth();
+    window.alert(t('voiceUnsupported'));
     return;
   }
   if (recognition) { recognition.stop(); recognition = null; return; }
@@ -424,154 +396,16 @@ $('#newBtn').onclick = () => { newChat(); closeDrawer(); };
 $('#newBtnTop').onclick = newChat;
 $('#langBtn').onclick = toggleLang;
 $('#themeBtn').onclick = toggleTheme;
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeDrawer(); closeAuth(); } });
-
-/* ============ مكتبة الألحان والحسابات ============ */
-function showHymns() {
-  $('#hymnsView').classList.remove('hidden');
-  $('#chatView').classList.add('hidden');
-  document.querySelector('.composer').classList.add('hidden');
-  closeDrawer();
-  $('#scroll').scrollTop = 0;
-}
-function showChatView() {
-  $('#hymnsView').classList.add('hidden');
-  $('#chatView').classList.remove('hidden');
-  document.querySelector('.composer').classList.remove('hidden');
-  stick();
-}
-
-$('#hymnsBtn').onclick = showHymns;
-$('#hymnsBtnTop').onclick = showHymns;
-$('#chatBtn').onclick = showChatView;
-
-function openAuth() {
-  if (currentUser) return;
-  setAuthMode('login');
-  $('#authModal').hidden = false;
-  $('#authEmail').focus();
-}
-function closeAuth() { $('#authModal').hidden = true; $('#authError').textContent = ''; }
-function setAuthMode(mode) {
-  authMode = mode;
-  $('#loginTab').classList.toggle('on', mode === 'login');
-  $('#registerTab').classList.toggle('on', mode === 'register');
-  $('#nameField').hidden = mode === 'login';
-  $('#authName').required = mode === 'register';
-  $('#authPassword').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
-  $('#authSubmit').textContent = t(mode);
-  $('#authTitle').textContent = t(mode);
-  $('#authError').textContent = '';
-}
-function updateAuthButton() {
-  const b = $('#authBtn');
-  b.textContent = currentUser ? (currentUser.name || currentUser.email) : t('login');
-  b.title = currentUser ? t('logout') : t('login');
-}
-
-$('#authBtn').onclick = async () => {
-  if (!currentUser) { openAuth(); return; }
-  await fetch('/api/auth/logout', { method: 'POST' });
-  currentUser = null;
-  updateAuthButton();
-};
-$('#authClose').onclick = closeAuth;
-$('#authModal').addEventListener('click', e => { if (e.target === $('#authModal')) closeAuth(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 $('#micBtn').onclick = startVoiceInput;
 $('#speakerBtn').onclick = toggleSpeechOutput;
 $('#speakerBtn').classList.toggle('on', autoSpeak);
-$('#loginTab').onclick = () => setAuthMode('login');
-$('#registerTab').onclick = () => setAuthMode('register');
-
-$('#authForm').onsubmit = async e => {
-  e.preventDefault();
-  $('#authError').textContent = '';
-  const body = {
-    name: $('#authName').value,
-    email: $('#authEmail').value,
-    password: $('#authPassword').value
-  };
-  if (authMode === 'register' && body.password.length < 8) {
-    $('#authError').textContent = t('weakPassword'); return;
-  }
-  const res = await fetch(`/api/auth/${authMode}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-  });
-  if (!res.ok) {
-    let data = {}; try { data = await res.json(); } catch {}
-    $('#authError').textContent = data.error === 'email_exists' ? t('emailExists') :
-      (authMode === 'register' ? t('err_generic') : t('loginFailed'));
-    return;
-  }
-  const data = await res.json();
-  currentUser = data.user;
-  updateAuthButton();
-  closeAuth();
-  $('#authPassword').value = '';
-};
-
-async function loadGoogleAuth() {
-  try {
-    const configRes = await fetch('/api/auth/google-config');
-    const config = await configRes.json();
-    if (!config.clientId || !window.google?.accounts?.id) return;
-    window.google.accounts.id.initialize({
-      client_id: config.clientId,
-      callback: async response => {
-        const res = await fetch('/api/auth/google', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ credential: response.credential })
-        });
-        if (!res.ok) {
-          $('#authError').textContent = t('loginFailed');
-          return;
-        }
-        const data = await res.json();
-        currentUser = data.user;
-        updateAuthButton();
-        closeAuth();
-        loadSession();
-      }
-    });
-    window.google.accounts.id.renderButton($('#googleLogin'), {
-      theme: root.dataset.theme === 'dark' ? 'filled_black' : 'outline',
-      size: 'large', text: 'signin_with', width: 300, locale: lang
-    });
-  } catch {}
-}
-
-async function loadSession() {
-  try {
-    const res = await fetch('/api/auth/session');
-    const data = await res.json();
-    currentUser = data.authenticated ? data.user : null;
-  } catch { currentUser = null; }
-  updateAuthButton();
-
-  if (currentUser) {
-    try {
-      const res = await fetch('/api/chats');
-      if (res.ok) {
-        const serverChats = await res.json();
-        if (Array.isArray(serverChats) && serverChats.length) {
-          chats = serverChats;
-          persist();
-          renderDrawer();
-        } else if (chats.length) {
-          persist();
-        }
-      }
-    } catch {}
-  }
-}
 
 /* ============ تشغيل ============ */
 applyTheme(localStorage.getItem('ca.theme') || 'auto');
 applyLang();
 showChat();
 loadLib();
-loadSession();
-loadGoogleAuth();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));

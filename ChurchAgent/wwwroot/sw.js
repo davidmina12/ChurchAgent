@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE = 'church-agent-v1';
-const SHELL = ['/', '/css/style.css', '/js/app.js', '/manifest.webmanifest'];
+const CACHE = 'al-raai-v4';
+const SHELL = ['/', '/css/style.css', '/js/app.js', '/js/shell.js', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

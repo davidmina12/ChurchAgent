@@ -1,11 +1,11 @@
 {
-  "name": "مرشد الكنيسة",
-  "short_name": "مرشد الكنيسة",
-  "description": "مرشد كنسي ومكتبة ألحان",
+  "name": "الراعي",
+  "short_name": "الراعي",
+  "description": "رفيقك الكنسي: الكتاب المقدس، الأجبية، السنكسار، المدائح، الألحان ومساعد ذكي",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#EDF1F2",
-  "theme_color": "#2C5B68",
+  "background_color": "#F2F4F8",
+  "theme_color": "#1F3B63",
   "lang": "ar",
   "dir": "rtl",
   "icons": []

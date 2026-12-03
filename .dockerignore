@@ -1,0 +1,8 @@
+.git
+.vs
+archive/**
+**/bin
+**/obj
+**/App_Data/*.db*
+**/App_Data/bible-ar.json
+**/App_Data/cache/

@@ -15,13 +15,34 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<AnthropicOptions>(builder.Configuration.GetSection("Anthropic"));
 builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection("Gemini"));
 builder.Services.Configure<KnowledgeOptions>(builder.Configuration.GetSection("Knowledge"));
-builder.Services.Configure<GoogleOptions>(builder.Configuration.GetSection("Google"));
 
 builder.Services.AddSingleton<KnowledgeStore>();
 builder.Services.AddSingleton<CrawlerService>();
-builder.Services.AddSingleton<AuthStore>();
-builder.Services.AddSingleton<AuthSessionStore>();
-builder.Services.AddSingleton<ChatStore>();
+builder.Services.AddSingleton<ReaderService>();
+builder.Services.AddSingleton<BibleService>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<LegacyAudioPlaybackService>();
+builder.Services.AddSingleton<BibleCommentaryService>();
+builder.Services.AddHttpClient<TasbehaLibrary>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AlRaai/1.0 (hymn library)");
+    client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("ar,en;q=0.8");
+});
+builder.Services.AddHttpClient<ChurchContentLibrary>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AlRaai/1.0 (church content library)");
+    client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("ar,en;q=0.8");
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AutomaticDecompression = DecompressionMethods.All
+});
+builder.Services.AddHttpClient("church-audio", client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(3);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AlRaai/1.0 (church audio playback)");
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
 // المزوّد: Gemini (مجاني) أو Claude (مدفوع) من إعداد Provider
 var provider = builder.Configuration["Provider"] ?? "Gemini";
@@ -38,10 +59,13 @@ else
         c.Timeout = TimeSpan.FromMinutes(5);
     });
 
-builder.Services.AddHttpClient("google-auth", c =>
+builder.Services.AddHttpClient("bible", c =>
 {
-    c.BaseAddress = new Uri("https://oauth2.googleapis.com/");
-    c.Timeout = TimeSpan.FromSeconds(15);
+    c.Timeout = TimeSpan.FromSeconds(90);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("AlRaai/1.0 (church companion app)");
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AutomaticDecompression = DecompressionMethods.All
 });
 
 builder.Services.AddHttpClient("crawler", c =>
@@ -65,7 +89,23 @@ builder.Services.AddRateLimiter(o =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
-    o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
+    o.AddPolicy("api", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 90,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    o.AddPolicy("hymns", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    o.AddPolicy("church-audio", http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "local",
         _ => new FixedWindowRateLimiterOptions
         {
@@ -83,7 +123,7 @@ app.Use(async (ctx, next) =>
     ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
     ctx.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     ctx.Response.Headers.ContentSecurityPolicy =
-        "default-src 'self'; img-src 'self' data: https: accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' https://accounts.google.com; connect-src 'self' https://accounts.google.com; frame-src https://tasbeha.org https://accounts.google.com; base-uri 'self'; form-action 'self'";
+        "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'; media-src 'self' https:; frame-src 'self'; base-uri 'self'; form-action 'self'";
     await next();
 });
 
@@ -94,149 +134,9 @@ app.UseStaticFiles();
 var kopt = app.Services.GetRequiredService<IOptions<KnowledgeOptions>>().Value;
 var store = app.Services.GetRequiredService<KnowledgeStore>();
 var crawler = app.Services.GetRequiredService<CrawlerService>();
-var authStore = app.Services.GetRequiredService<AuthStore>();
-var authSessions = app.Services.GetRequiredService<AuthSessionStore>();
-var chatStore = app.Services.GetRequiredService<ChatStore>();
-var googleOptions = app.Services.GetRequiredService<IOptions<GoogleOptions>>().Value;
-
-const string authCookie = "ca.auth";
-
-AuthUser? CurrentUser(HttpContext c)
-{
-    c.Request.Cookies.TryGetValue(authCookie, out var token);
-    return authSessions.Get(token);
-}
-
-void SetAuthCookie(HttpContext c, AuthUser user)
-{
-    var token = authSessions.Create(user);
-    c.Response.Cookies.Append(authCookie, token, new CookieOptions
-    {
-        HttpOnly = true,
-        Secure = c.Request.IsHttps,
-        SameSite = SameSiteMode.Strict,
-        IsEssential = true,
-        MaxAge = TimeSpan.FromDays(30),
-        Path = "/"
-    });
-}
 
 bool IsAdmin(HttpContext c) =>
     !string.IsNullOrWhiteSpace(kopt.AdminKey) && c.Request.Headers["X-Admin-Key"] == kopt.AdminKey;
-
-// ---------- تسجيل الدخول بحساب Google ----------
-app.MapGet("/api/auth/google-config", () => Results.Ok(new
-{
-    clientId = googleOptions.ClientId
-}));
-
-app.MapPost("/api/auth/google", async (HttpContext c, GoogleAuthRequest req, IHttpClientFactory factory) =>
-{
-    if (string.IsNullOrWhiteSpace(req.Credential) || string.IsNullOrWhiteSpace(googleOptions.ClientId))
-        return Results.BadRequest(new { error = "google_not_configured" });
-
-    var http = factory.CreateClient("google-auth");
-    using var response = await http.GetAsync($"tokeninfo?id_token={Uri.EscapeDataString(req.Credential)}");
-    if (!response.IsSuccessStatusCode)
-        return Results.Unauthorized();
-
-    var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync());
-    var audience = node?["aud"]?.GetValue<string>();
-    var subject = node?["sub"]?.GetValue<string>();
-    var email = node?["email"]?.GetValue<string>();
-    var name = node?["name"]?.GetValue<string>() ?? email;
-    var picture = node?["picture"]?.GetValue<string>();
-    var emailVerified = node?["email_verified"]?.GetValue<string>() == "true";
-
-    if (audience != googleOptions.ClientId || string.IsNullOrWhiteSpace(subject) ||
-        string.IsNullOrWhiteSpace(email) || !emailVerified)
-        return Results.Unauthorized();
-
-    var user = authStore.RegisterOrLoginGoogle(subject, name ?? "Google User", email, picture);
-    SetAuthCookie(c, user);
-    return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email, user.Picture } });
-}).RequireRateLimiting("auth");
-
-// ---------- المحادثات المرتبطه بالحساب ----------
-app.MapGet("/api/chats", (HttpContext c) =>
-{
-    var user = CurrentUser(c);
-    return user is null ? Results.Unauthorized() : Results.Ok(chatStore.Get(user.Id));
-});
-
-app.MapPut("/api/chats", (HttpContext c, List<SavedChat> chats) =>
-{
-    var user = CurrentUser(c);
-    if (user is null) return Results.Unauthorized();
-
-    foreach (var chat in chats)
-    {
-        if (string.IsNullOrWhiteSpace(chat.Id) || chat.Messages.Count > 500)
-            return Results.BadRequest(new { error = "invalid_chat" });
-        foreach (var message in chat.Messages)
-        {
-            if (message.Role is not ("user" or "assistant") || message.Content.Length > 8000)
-                return Results.BadRequest(new { error = "invalid_message" });
-        }
-    }
-
-    chatStore.Save(user.Id, chats);
-    return Results.Ok();
-}).RequireRateLimiting("chat");
-
-app.MapDelete("/api/chats", (HttpContext c) =>
-{
-    var user = CurrentUser(c);
-    if (user is null) return Results.Unauthorized();
-    chatStore.Delete(user.Id);
-    return Results.Ok();
-});
-
-// ---------- الحسابات ----------
-app.MapGet("/api/auth/session", (HttpContext c) =>
-{
-    var user = CurrentUser(c);
-    return user is null
-        ? Results.Ok(new { authenticated = false })
-        : Results.Ok(new { authenticated = true, user = new { user.Name, user.Email, user.Picture, user.Provider } });
-});
-
-app.MapPost("/api/auth/register", (HttpContext c, AuthRequest req) =>
-{
-    if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password) || string.IsNullOrWhiteSpace(req.Name))
-        return Results.BadRequest(new { error = "missing_fields" });
-
-    if (req.Password.Length < 8)
-        return Results.BadRequest(new { error = "weak_password" });
-
-    var user = authStore.Register(req.Name, req.Email, req.Password);
-    if (user is null)
-        return Results.Conflict(new { error = req.Email.Trim().Length > 0 && authStore.GetByEmail(req.Email) is not null ? "email_exists" : "invalid_data" });
-
-    SetAuthCookie(c, user);
-    return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email } });
-}).RequireRateLimiting("auth");
-
-app.MapPost("/api/auth/login", (HttpContext c, AuthRequest req) =>
-{
-    if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
-        return Results.BadRequest(new { error = "missing_fields" });
-
-    var user = authStore.Login(req.Email, req.Password);
-    if (user is null)
-        return Results.Unauthorized();
-
-    SetAuthCookie(c, user);
-    return Results.Ok(new { authenticated = true, user = new { user.Name, user.Email } });
-}).RequireRateLimiting("auth");
-
-app.MapPost("/api/auth/logout", (HttpContext c) =>
-{
-    c.Request.Cookies.TryGetValue(authCookie, out var token);
-    authSessions.Remove(token);
-    c.Response.Cookies.Delete(authCookie, new CookieOptions { Path = "/", HttpOnly = true, Secure = c.Request.IsHttps, SameSite = SameSiteMode.Strict });
-    return Results.Ok(new { authenticated = false });
-});
 
 // ---------- الشات (Server-Sent Events) ----------
 app.MapPost("/api/chat", async (HttpContext ctx, ChatRequest req, IChatService claude) =>
@@ -283,6 +183,188 @@ app.MapPost("/api/chat", async (HttpContext ctx, ChatRequest req, IChatService c
         try { await Emit(new { type = "error", code = "generic", message = "An unexpected server error occurred." }); } catch { }
     }
 }).RequireRateLimiting("chat");
+
+// ---------- الكتاب المقدس ----------
+app.MapGet("/api/bible/books", async (BibleService bible, CancellationToken ct) =>
+{
+    var ready = await bible.EnsureAsync(ct);
+    if (!ready) return Results.Json(new { ready = false, error = bible.Error });
+
+    var books = BibleService.Books.Select((b, i) => new
+    {
+        n = i + 1,
+        ar = b.Ar,
+        en = b.En,
+        ot = i < 39,
+        chapters = bible.ChapterCount(i + 1)
+    });
+    return Results.Json(new { ready = true, books });
+}).RequireRateLimiting("api");
+
+app.MapGet("/api/bible/chapter", async (int b, int c, BibleService bible, CancellationToken ct) =>
+{
+    if (!await bible.EnsureAsync(ct)) return Results.Json(new { ready = false, error = bible.Error });
+    var verses = bible.Chapter(b, c);
+    if (verses == null) return Results.NotFound();
+    var book = BibleService.Books[b - 1];
+    return Results.Json(new { ready = true, b, c, ar = book.Ar, en = book.En, chapters = bible.ChapterCount(b), verses });
+}).RequireRateLimiting("api");
+
+app.MapGet("/api/bible/search", async (string q, BibleService bible, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(q) || q.Length > 100) return Results.BadRequest();
+    if (!await bible.EnsureAsync(ct)) return Results.Json(new { ready = false, error = bible.Error });
+    var (total, hits) = bible.Search(q);
+    return Results.Json(new
+    {
+        ready = true,
+        total,
+        hits = hits.Select(h => new { b = h.B, c = h.C, v = h.V, ar = BibleService.Books[h.B - 1].Ar, text = h.Text })
+    });
+}).RequireRateLimiting("api");
+
+// ---------- مكتبة الألحان والمحتوى الكنسي داخل الراعي ----------
+app.MapGet("/api/hymns", async (string? section, string? path, HttpContext context, TasbehaLibrary library) =>
+{
+    try
+    {
+        return Results.Ok(await library.GetPageAsync(section ?? "audio", path, context.RequestAborted));
+    }
+    catch (ArgumentException)
+    {
+        return Results.BadRequest(new { error = "invalid_hymn_path" });
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Json(new { error = "hymn_source_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new { error = "hymn_source_timeout" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireRateLimiting("hymns");
+
+app.MapGet("/api/hymns/recording", async (string? path, int? id, HttpContext context, TasbehaLibrary library) =>
+{
+    if (string.IsNullOrWhiteSpace(path) || id is null or <= 0)
+        return Results.BadRequest(new { error = "invalid_recording" });
+    try
+    {
+        var url = await library.GetRecordingUrlAsync(path, id.Value, context.RequestAborted);
+        return url is null ? Results.NotFound(new { error = "recording_not_found" }) : Results.Ok(new { url });
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Json(new { error = "hymn_source_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new { error = "hymn_source_timeout" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireRateLimiting("hymns");
+
+app.MapGet("/api/church-content/{service}", async (string service, string? path, HttpContext context, ChurchContentLibrary library) =>
+{
+    try
+    {
+        return Results.Ok(await library.GetPageAsync(service, path, context.RequestAborted));
+    }
+    catch (ArgumentException)
+    {
+        return Results.BadRequest(new { error = "invalid_church_content_path" });
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Json(new { error = "church_content_source_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new { error = "church_content_source_timeout" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireRateLimiting("api");
+
+app.MapGet("/api/church-content/audio", async (string? source, HttpContext context, LegacyAudioPlaybackService playback, ILogger<LegacyAudioPlaybackService> logger) =>
+{
+    if (!LegacyAudioPlaybackService.IsSupportedSource(source))
+        return Results.BadRequest(new { error = "unsupported_audio_source" });
+    try
+    {
+        var filePath = await playback.ConvertToMp3Async(source!, context.RequestAborted);
+        return new TemporaryAudioFileResult(filePath);
+    }
+    catch (ArgumentException)
+    {
+        return Results.BadRequest(new { error = "unsupported_audio_source" });
+    }
+    catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception or InvalidOperationException)
+    {
+        logger.LogWarning(ex, "Could not prepare legacy church audio for playback.");
+        return Results.Json(new { error = "church_audio_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new { error = "church_audio_timeout" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireRateLimiting("church-audio");
+
+app.MapGet("/api/bible-commentary", async (BibleCommentaryService commentary, CancellationToken ct) =>
+{
+    try
+    {
+        return Results.Ok(new { title = "تفسير الكتاب المقدس", books = await commentary.GetBooksAsync(ct) });
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Json(new { error = "commentary_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
+
+app.MapGet("/api/bible-commentary/{id}", async (string id, BibleCommentaryService commentary, CancellationToken ct) =>
+{
+    try
+    {
+        var bytes = await commentary.GetPdfAsync(id, ct);
+        return bytes is null ? Results.NotFound() : Results.File(bytes, "application/pdf", enableRangeProcessing: false);
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Json(new { error = "commentary_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
+
+// ---------- القارئ (صفحات المواقع الكنسية) ----------
+app.MapGet("/api/reader", async (string u, ReaderService reader, CancellationToken ct) =>
+{
+    try
+    {
+        var page = await reader.GetAsync(u, ct);
+        return page == null ? Results.NotFound(new { error = "unavailable" }) : Results.Json(page);
+    }
+    catch (OperationCanceledException) { return Results.StatusCode(499); }
+    catch { return Results.NotFound(new { error = "unavailable" }); }
+}).RequireRateLimiting("api");
+
+app.MapGet("/api/synaxarium", async (int month, int day, ReaderService reader, CancellationToken ct) =>
+{
+    try
+    {
+        var url = await reader.ResolveSynaxariumAsync(month, day, ct);
+        return url == null ? Results.NotFound() : Results.Json(new { url });
+    }
+    catch (OperationCanceledException) { return Results.StatusCode(499); }
+    catch { return Results.NotFound(); }
+}).RequireRateLimiting("api");
+
+app.MapGet("/api/praises", async (string? q, ReaderService reader, CancellationToken ct) =>
+{
+    try
+    {
+        var (total, items) = await reader.SearchPraisesAsync(q, ct);
+        return Results.Json(new { total, items });
+    }
+    catch (OperationCanceledException) { return Results.StatusCode(499); }
+    catch { return Results.Json(new { total = 0, items = Array.Empty<PraiseItem>() }); }
+}).RequireRateLimiting("api");
 
 // ---------- الصحة والحالة ----------
 app.MapGet("/api/health", () => Results.Ok(new

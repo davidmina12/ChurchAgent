@@ -2,5 +2,9 @@ bin/
 obj/
 .vs/
 *.user
-ChurchAgent/App_Data/users.json
-ChurchAgent/App_Data/*.tmp
+/archive/
+**/App_Data/*.db*
+**/App_Data/bible-ar.json
+**/App_Data/cache/
+**/App_Data/users.json
+**/App_Data/*.tmp
